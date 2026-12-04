@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Carrington Park Trees</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/papaparse@5.4.1/papaparse.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body, html { height: 100%; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #1a241b; }
+    #map { height: 100%; width: 100%; z-index: 1; }
+
+    /* Top Search & Filter Bar */
+    .top-bar {
+      position: fixed; top: 12px; left: 12px; right: 12px; z-index: 1000;
+      display: flex; gap: 8px; pointer-events: none;
+    }
+    .search-box {
+      flex: 1; pointer-events: auto; background: rgba(255, 255, 255, 0.96);
+      border: none; border-radius: 12px; padding: 12px 14px; font-size: 16px;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.22); outline: none;
+    }
+    .gps-btn {
+      pointer-events: auto; background: #2d5a36; color: #fff; border: none;
+      border-radius: 12px; padding: 0 14px; font-size: 14px; font-weight: 600;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.22); cursor: pointer; white-space: nowrap;
+    }
+    .gps-btn.active { background: #1976d2; }
+
+    /* Bottom Tree Detail Card */
+    .tree-card {
+      position: fixed; left: 0; right: 0; bottom: 0; z-index: 1001;
+      background: #ffffff; border-radius: 20px 20px 0 0;
+      box-shadow: 0 -6px 24px rgba(0,0,0,0.25);
+      transform: translateY(105%); transition: transform 0.28s ease-out;
+      max-height: 78vh; overflow-y: auto; padding: 18px 20px 28px;
+    }
+    .tree-card.open { transform: translateY(0); }
+    .card-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+    .tree-id {
+      display: inline-block; background: #e8f0e9; color: #2d5a36;
+      font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 6px; margin-bottom: 4px;
+    }
+    .tree-common { font-size: 21px; font-weight: 700; color: #1a241b; line-height: 1.2; }
+    .tree-botanical { font-size: 15px; font-style: italic; color: #526354; margin-top: 2px; }
+    .close-btn {
+      background: #f0f2f0; border: none; width: 32px; height: 32px; border-radius: 50%;
+      font-size: 18px; color: #333; cursor: pointer; flex-shrink: 0;
+    }
+    .tree-photo {
+      width: 100%; max-height: 240px; object-fit: cover; border-radius: 12px;
+      margin: 14px 0; display: none; background: #eef1ee;
+    }
+    .section-label {
+      font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em;
+      color: #6c7c6e; font-weight: 700; margin-top: 12px; margin-bottom: 3px;
+    }
+    .section-text { font-size: 15px; color: #222; line-height: 1.45; }
+
+    /* Custom Tree Marker */
+    .tree-pin {
+      background: #2d5a36; color: #fff; border: 2.5px solid #fff;
+      border-radius: 50%; width: 28px; height: 28px; display: flex;
+      align-items: center; justify-content: center; font-size: 11px; font-weight: 700;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.4);
+    }
+    .tree-pin.selected { background: #d97706; transform: scale(1.2); }
+    .leaflet-control-layers { margin-top: 68px !important; }
+  </style>
+</head>
+<body>
+
+  <div class="top-bar">
+    <input type="text" id="searchInput" class="search-box" placeholder="Search species, ID, or notes..." />
+    <button id="gpsBtn" class="gps-btn">My Location</button>
+  </div>
+
+  <div id="map"></div>
+
+  <div id="treeCard" class="tree-card">
+    <div class="card-header">
+      <div>
+        <span id="cardId" class="tree-id"></span>
+        <div id="cardCommon" class="tree-common"></div>
+        <div id="cardBotanical" class="tree-botanical"></div>
+      </div>
+      <button id="closeCard" class="close-btn" aria-label="Close">✕</button>
+    </div>
+    <img id="cardPhoto" class="tree-photo" alt="Tree photo" />
+    <div id="habitBlock">
+      <div class="section-label">Growing Habit</div>
+      <div id="cardHabit" class="section-text"></div>
+    </div>
+    <div id="notesBlock">
+      <div class="section-label">Identification & History Notes</div>
+      <div id="cardNotes" class="section-text"></div>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. PASTE YOUR PUBLISHED GOOGLE SHEET CSV LINK BELOW
+    // =========================================================================
+    const SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vTuaCzhXgmmu_R86Q9xs93z81PyTLBY1I2Tu-7Zya2dv8n5z7yJmmIL0PWI5AnbCsC6irabj6UDNe4R/pubhtml?gid=0&single=true";
+
+    // Centered on Carrington Park, Carterton
+    const PARK_CENTER = [-41.0235, 175.5245];
+    const INITIAL_ZOOM = 17;
+
+    // Base map layers (Satellite + Street Map)
+    const satellite = L.tileLayer(
+      "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+      { maxZoom: 20, attribution: "Tiles &copy; Esri" }
+    );
+    const street = L.tileLayer(
+      "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+      { maxZoom: 20, attribution: "&copy; OpenStreetMap contributors" }
+    );
+
+    const map = L.map("map", {
+      center: PARK_CENTER,
+      zoom: INITIAL_ZOOM,
+      layers: [satellite],
+      zoomControl: false
+    });
+
+    L.control.layers({ "Satellite": satellite, "Street Map": street }, null, { position: "topright" }).addTo(map);
+    L.control.zoom({ position: "bottomright" }).addTo(map);
+
+    let allMarkers = [];
+    let selectedMarkerEl = null;
+
+    // Helper to split a single "Location" column ("-41.0234, 175.5241") into [lat, lng]
+    function parseLocation(locStr) {
+      if (!locStr) return null;
+      const cleaned = locStr.replace(/[()]/g, "").trim();
+      const parts = cleaned.split(",");
+      if (parts.length < 2) return null;
+      const lat = parseFloat(parts[0].trim());
+      const lng = parseFloat(parts[1].trim());
+      if (isNaN(lat) || isNaN(lng)) return null;
+      return [lat, lng];
+    }
+
+    // Load and plot trees from Google Sheet CSV
+    Papa.parse(SHEET_CSV_URL, {
+      download: true,
+      header: true,
+      skipEmptyLines: true,
+      complete: function(results) {
+        results.data.forEach((tree, index) => {
+          const coords = parseLocation(tree.Location);
+          if (!coords) return;
+
+          const label = (tree.ID || (index + 1)).toString().replace(/^T0?/i, "");
+          const icon = L.divIcon({
+            className: "",
+            html: `<div class="tree-pin" id="pin-${index}">${label}</div>`,
+            iconSize: [28, 28],
+            iconAnchor: [14, 14]
+          });
+
+          const marker = L.marker(coords, { icon }).addTo(map);
+          marker.treeData = tree;
+          marker.pinIndex = index;
+
+          marker.on("click", () => openTreeCard(tree, index));
+          allMarkers.push(marker);
+        });
+      }
+    });
+
+    // Bottom card logic
+    const treeCard = document.getElementById("treeCard");
+    function openTreeCard(tree, index) {
+      if (selectedMarkerEl) selectedMarkerEl.classList.remove("selected");
+      const currentPin = document.getElementById(`pin-${index}`);
+      if (currentPin) {
+        currentPin.classList.add("selected");
+        selectedMarkerEl = currentPin;
+      }
+
+      document.getElementById("cardId").textContent = tree.ID || `Tree #${index + 1}`;
+      document.getElementById("cardCommon").textContent = tree.CommonName || "Unidentified Tree";
+      document.getElementById("cardBotanical").textContent = tree.BotanicalName || "";
+
+      const photoEl = document.getElementById("cardPhoto");
+      if (tree.PhotoURL && tree.PhotoURL.trim() !== "") {
+        photoEl.src = convertDriveLink(tree.PhotoURL.trim());
+        photoEl.style.display = "block";
+      } else {
+        photoEl.style.display = "none";
+      }
+
+      document.getElementById("cardHabit").textContent = tree.Habit || "No growing habit recorded yet.";
+      document.getElementById("cardNotes").textContent = tree.Notes || "No notes recorded yet.";
+      treeCard.classList.add("open");
+    }
+
+    // Automatically convert standard Google Drive share links into direct image URLs
+    function convertDriveLink(url) {
+      const match = url.match(/\/d\/([a-zA-Z0-9_-]+)/);
+      if (url.includes("drive.google.com") && match) {
+        return `https://lh3.googleusercontent.com/d/${match[1]}=w1000`;
+      }
+      return url;
+    }
+
+    document.getElementById("closeCard").addEventListener("click", () => {
+      treeCard.classList.remove("open");
+      if (selectedMarkerEl) selectedMarkerEl.classList.remove("selected");
+    });
+
+    map.on("click", () => {
+      treeCard.classList.remove("open");
+      if (selectedMarkerEl) selectedMarkerEl.classList.remove("selected");
+    });
+
+    // Search filter
+    document.getElementById("searchInput").addEventListener("input", (e) => {
+      const q = e.target.value.toLowerCase().trim();
+      allMarkers.forEach(marker => {
+        const t = marker.treeData;
+        const text = `${t.ID} ${t.CommonName} ${t.BotanicalName} ${t.Habit} ${t.Notes}`.toLowerCase();
+        if (text.includes(q)) {
+          if (!map.hasLayer(marker)) marker.addTo(map);
+        } else {
+          if (map.hasLayer(marker)) map.removeLayer(marker);
+        }
+      });
+    });
+
+    // Live GPS Tracking on iPhone
+    const gpsBtn = document.getElementById("gpsBtn");
+    let userDot = null;
+    let userAccuracy = null;
+    let watching = false;
+
+    gpsBtn.addEventListener("click", () => {
+      if (!watching) {
+        map.locate({ watch: true, setView: true, maxZoom: 18, enableHighAccuracy: true });
+        gpsBtn.textContent = "GPS On";
+        gpsBtn.classList.add("active");
+        watching = true;
+      } else {
+        map.stopLocate();
+        if (userDot) map.removeLayer(userDot);
+        if (userAccuracy) map.removeLayer(userAccuracy);
+        userDot = null;
+        gpsBtn.textContent = "My Location";
+        gpsBtn.classList.remove("active");
+        watching = false;
+      }
+    });
+
+    map.on("locationfound", (e) => {
+      if (!userDot) {
+        userAccuracy = L.circle(e.latlng, { radius: e.accuracy, color: "#1976d2", weight: 1, fillOpacity: 0.12 }).addTo(map);
+        userDot = L.circleMarker(e.latlng, {
+          radius: 8, fillColor: "#1976d2", color: "#fff", weight: 2.5, fillOpacity: 1
+        }).addTo(map);
+      } else {
+        userDot.setLatLng(e.latlng);
+        userAccuracy.setLatLng(e.latlng).setRadius(e.accuracy);
+      }
+    });
+
+    map.on("locationerror", () => {
+      alert("Could not access GPS. Please allow Location access for Chrome in iPhone Settings.");
+      gpsBtn.textContent = "My Location";
+      gpsBtn.classList.remove("active");
+      watching = false;
+    });
+  </script>
+</body>
+</html>
