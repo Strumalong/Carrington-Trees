@@ -108,8 +108,8 @@
     // =========================================================================
     const SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vTuaCzhXgmmu_R86Q9xs93z81PyTLBY1I2Tu-7Zya2dv8n5z7yJmmIL0PWI5AnbCsC6irabj6UDNe4R/pubhtml?gid=0&single=true";
 
-    // Centered on Carrington Park, Carterton
-    const PARK_CENTER = [-41.0235, 175.5245];
+    // Fallback center on Carrington Park, Carterton (used when sheet has 0 pins yet)
+    const PARK_CENTER = [-41.0217, 175.5210];
     const INITIAL_ZOOM = 17;
 
     // Base map layers (Satellite + Street Map)
@@ -135,7 +135,7 @@
     let allMarkers = [];
     let selectedMarkerEl = null;
 
-    // Split single "Location" column ("-41.0234, 175.5241") into [lat, lng]
+    // Split single "Location" column ("-41.0217, 175.5210") into [lat, lng]
     function parseLocation(locStr) {
       if (!locStr) return null;
       const cleaned = locStr.replace(/[()]/g, "").trim();
@@ -168,9 +168,13 @@
           allMarkers = [];
           selectedMarkerEl = null;
 
+          const bounds = [];
+
           results.data.forEach((tree, index) => {
             const coords = parseLocation(tree.Location);
             if (!coords) return;
+
+            bounds.push(coords);
 
             const label = (tree.ID || (index + 1)).toString().replace(/^T0?/i, "");
             const icon = L.divIcon({
@@ -187,6 +191,11 @@
             marker.on("click", () => openTreeCard(tree, index));
             allMarkers.push(marker);
           });
+
+          // Automatically center & zoom map to fit all tree pins on initial load
+          if (!isManualRefresh && bounds.length > 0) {
+            map.fitBounds(bounds, { padding: [60, 60], maxZoom: 18 });
+          }
 
           // Re-apply active search filter if text is in the search box
           applySearchFilter();
@@ -301,4 +310,22 @@
 
     map.on("locationfound", (e) => {
       if (!userDot) {
-        userAccuracy =
+        userAccuracy = L.circle(e.latlng, { radius: e.accuracy, color: "#1976d2", weight: 1, fillOpacity: 0.12 }).addTo(map);
+        userDot = L.circleMarker(e.latlng, {
+          radius: 8, fillColor: "#1976d2", color: "#fff", weight: 2.5, fillOpacity: 1
+        }).addTo(map);
+      } else {
+        userDot.setLatLng(e.latlng);
+        userAccuracy.setLatLng(e.latlng).setRadius(e.accuracy);
+      }
+    });
+
+    map.on("locationerror", () => {
+      alert("Could not access GPS. Please allow Location access for Chrome in iPhone Settings.");
+      gpsBtn.textContent = "My Location";
+      gpsBtn.classList.remove("active");
+      watching = false;
+    });
+  </script>
+</body>
+</html>
