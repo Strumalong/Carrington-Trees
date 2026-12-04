@@ -12,22 +12,24 @@
     body, html { height: 100%; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #1a241b; }
     #map { height: 100%; width: 100%; z-index: 1; }
 
-    /* Top Search & Filter Bar */
+    /* Top Search & Action Bar */
     .top-bar {
       position: fixed; top: 12px; left: 12px; right: 12px; z-index: 1000;
-      display: flex; gap: 8px; pointer-events: none;
+      display: flex; gap: 6px; pointer-events: none;
     }
     .search-box {
-      flex: 1; pointer-events: auto; background: rgba(255, 255, 255, 0.96);
-      border: none; border-radius: 12px; padding: 12px 14px; font-size: 16px;
+      flex: 1; min-width: 0; pointer-events: auto; background: rgba(255, 255, 255, 0.96);
+      border: none; border-radius: 12px; padding: 12px 12px; font-size: 16px;
       box-shadow: 0 4px 14px rgba(0,0,0,0.22); outline: none;
     }
-    .gps-btn {
+    .action-btn {
       pointer-events: auto; background: #2d5a36; color: #fff; border: none;
-      border-radius: 12px; padding: 0 14px; font-size: 14px; font-weight: 600;
+      border-radius: 12px; padding: 0 12px; font-size: 13px; font-weight: 600;
       box-shadow: 0 4px 14px rgba(0,0,0,0.22); cursor: pointer; white-space: nowrap;
+      transition: background 0.2s;
     }
-    .gps-btn.active { background: #1976d2; }
+    .action-btn.secondary { background: #3f4f42; }
+    .action-btn.active { background: #1976d2; }
 
     /* Bottom Tree Detail Card */
     .tree-card {
@@ -73,8 +75,9 @@
 <body>
 
   <div class="top-bar">
-    <input type="text" id="searchInput" class="search-box" placeholder="Search species, ID, or notes..." />
-    <button id="gpsBtn" class="gps-btn">My Location</button>
+    <input type="text" id="searchInput" class="search-box" placeholder="Search trees..." />
+    <button id="refreshBtn" class="action-btn secondary" title="Reload pins from Google Sheet">Refresh</button>
+    <button id="gpsBtn" class="action-btn">My Location</button>
   </div>
 
   <div id="map"></div>
@@ -132,7 +135,7 @@
     let allMarkers = [];
     let selectedMarkerEl = null;
 
-    // Helper to split a single "Location" column ("-41.0234, 175.5241") into [lat, lng]
+    // Split single "Location" column ("-41.0234, 175.5241") into [lat, lng]
     function parseLocation(locStr) {
       if (!locStr) return null;
       const cleaned = locStr.replace(/[()]/g, "").trim();
@@ -144,32 +147,71 @@
       return [lat, lng];
     }
 
-    // Load and plot trees from Google Sheet CSV
-    Papa.parse(SHEET_CSV_URL, {
-      download: true,
-      header: true,
-      skipEmptyLines: true,
-      complete: function(results) {
-        results.data.forEach((tree, index) => {
-          const coords = parseLocation(tree.Location);
-          if (!coords) return;
+    // Load (or reload) pins from Google Sheet CSV
+    function loadTrees(isManualRefresh = false) {
+      const refreshBtn = document.getElementById("refreshBtn");
+      if (isManualRefresh) {
+        refreshBtn.textContent = "Loading...";
+      }
 
-          const label = (tree.ID || (index + 1)).toString().replace(/^T0?/i, "");
-          const icon = L.divIcon({
-            className: "",
-            html: `<div class="tree-pin" id="pin-${index}">${label}</div>`,
-            iconSize: [28, 28],
-            iconAnchor: [14, 14]
+      // Append timestamp to bypass local browser cache
+      const separator = SHEET_CSV_URL.includes("?") ? "&" : "?";
+      const freshUrl = `${SHEET_CSV_URL}${separator}t=${Date.now()}`;
+
+      Papa.parse(freshUrl, {
+        download: true,
+        header: true,
+        skipEmptyLines: true,
+        complete: function(results) {
+          // Remove existing markers before drawing fresh ones
+          allMarkers.forEach(m => map.removeLayer(m));
+          allMarkers = [];
+          selectedMarkerEl = null;
+
+          results.data.forEach((tree, index) => {
+            const coords = parseLocation(tree.Location);
+            if (!coords) return;
+
+            const label = (tree.ID || (index + 1)).toString().replace(/^T0?/i, "");
+            const icon = L.divIcon({
+              className: "",
+              html: `<div class="tree-pin" id="pin-${index}">${label}</div>`,
+              iconSize: [28, 28],
+              iconAnchor: [14, 14]
+            });
+
+            const marker = L.marker(coords, { icon }).addTo(map);
+            marker.treeData = tree;
+            marker.pinIndex = index;
+
+            marker.on("click", () => openTreeCard(tree, index));
+            allMarkers.push(marker);
           });
 
-          const marker = L.marker(coords, { icon }).addTo(map);
-          marker.treeData = tree;
-          marker.pinIndex = index;
+          // Re-apply active search filter if text is in the search box
+          applySearchFilter();
 
-          marker.on("click", () => openTreeCard(tree, index));
-          allMarkers.push(marker);
-        });
-      }
+          if (isManualRefresh) {
+            refreshBtn.textContent = "Updated!";
+            setTimeout(() => { refreshBtn.textContent = "Refresh"; }, 1500);
+          }
+        },
+        error: function() {
+          if (isManualRefresh) {
+            refreshBtn.textContent = "Failed";
+            setTimeout(() => { refreshBtn.textContent = "Refresh"; }, 2000);
+          }
+        }
+      });
+    }
+
+    // Initial load on startup
+    loadTrees(false);
+
+    // Refresh button click handler
+    document.getElementById("refreshBtn").addEventListener("click", () => {
+      document.getElementById("treeCard").classList.remove("open");
+      loadTrees(true);
     });
 
     // Bottom card logic
@@ -219,8 +261,8 @@
     });
 
     // Search filter
-    document.getElementById("searchInput").addEventListener("input", (e) => {
-      const q = e.target.value.toLowerCase().trim();
+    function applySearchFilter() {
+      const q = document.getElementById("searchInput").value.toLowerCase().trim();
       allMarkers.forEach(marker => {
         const t = marker.treeData;
         const text = `${t.ID} ${t.CommonName} ${t.BotanicalName} ${t.Habit} ${t.Notes}`.toLowerCase();
@@ -230,7 +272,9 @@
           if (map.hasLayer(marker)) map.removeLayer(marker);
         }
       });
-    });
+    }
+
+    document.getElementById("searchInput").addEventListener("input", applySearchFilter);
 
     // Live GPS Tracking on iPhone
     const gpsBtn = document.getElementById("gpsBtn");
@@ -257,22 +301,4 @@
 
     map.on("locationfound", (e) => {
       if (!userDot) {
-        userAccuracy = L.circle(e.latlng, { radius: e.accuracy, color: "#1976d2", weight: 1, fillOpacity: 0.12 }).addTo(map);
-        userDot = L.circleMarker(e.latlng, {
-          radius: 8, fillColor: "#1976d2", color: "#fff", weight: 2.5, fillOpacity: 1
-        }).addTo(map);
-      } else {
-        userDot.setLatLng(e.latlng);
-        userAccuracy.setLatLng(e.latlng).setRadius(e.accuracy);
-      }
-    });
-
-    map.on("locationerror", () => {
-      alert("Could not access GPS. Please allow Location access for Chrome in iPhone Settings.");
-      gpsBtn.textContent = "My Location";
-      gpsBtn.classList.remove("active");
-      watching = false;
-    });
-  </script>
-</body>
-</html>
+        userAccuracy =
