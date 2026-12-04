@@ -104,12 +104,12 @@
 
   <script>
     // =========================================================================
-    // 1. PASTE YOUR PUBLISHED GOOGLE SHEET CSV LINK BELOW
+    // 1. PASTE YOUR PUBLISHED GOOGLE SHEET CSV LINK BETWEEN THE QUOTES BELOW
     // =========================================================================
     const SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vTuaCzhXgmmu_R86Q9xs93z81PyTLBY1I2Tu-7Zya2dv8n5z7yJmmIL0PWI5AnbCsC6irabj6UDNe4R/pubhtml?gid=0&single=true";
 
     // Centered on Carrington Park, Carterton
-    const PARK_CENTER = [-41.0235, 175.5245];
+    const PARK_CENTER = [-41.0217, 175.5210];
     const INITIAL_ZOOM = 17;
 
     // Base map layers (Satellite + Street Map)
@@ -135,7 +135,7 @@
     let allMarkers = [];
     let selectedMarkerEl = null;
 
-    // Split single "Location" column ("-41.0234, 175.5241") into [lat, lng]
+    // Split single "Location" column ("-41.0217, 175.5210") into [lat, lng]
     function parseLocation(locStr) {
       if (!locStr) return null;
       const cleaned = locStr.replace(/[()]/g, "").trim();
@@ -150,11 +150,14 @@
     // Load (or reload) pins from Google Sheet CSV
     function loadTrees(isManualRefresh = false) {
       const refreshBtn = document.getElementById("refreshBtn");
+      if (!SHEET_CSV_URL || SHEET_CSV_URL.includes("PASTE_YOUR_PUBLISHED")) {
+        return; // Map still renders even before CSV URL is pasted
+      }
+
       if (isManualRefresh) {
         refreshBtn.textContent = "Loading...";
       }
 
-      // Append timestamp to bypass local browser cache
       const separator = SHEET_CSV_URL.includes("?") ? "&" : "?";
       const freshUrl = `${SHEET_CSV_URL}${separator}t=${Date.now()}`;
 
@@ -163,14 +166,17 @@
         header: true,
         skipEmptyLines: true,
         complete: function(results) {
-          // Remove existing markers before drawing fresh ones
           allMarkers.forEach(m => map.removeLayer(m));
           allMarkers = [];
           selectedMarkerEl = null;
 
+          const bounds = [];
+
           results.data.forEach((tree, index) => {
             const coords = parseLocation(tree.Location);
             if (!coords) return;
+
+            bounds.push(coords);
 
             const label = (tree.ID || (index + 1)).toString().replace(/^T0?/i, "");
             const icon = L.divIcon({
@@ -188,7 +194,10 @@
             allMarkers.push(marker);
           });
 
-          // Re-apply active search filter if text is in the search box
+          if (!isManualRefresh && bounds.length > 0) {
+            map.fitBounds(bounds, { padding: [60, 60], maxZoom: 18 });
+          }
+
           applySearchFilter();
 
           if (isManualRefresh) {
@@ -205,16 +214,13 @@
       });
     }
 
-    // Initial load on startup
     loadTrees(false);
 
-    // Refresh button click handler
     document.getElementById("refreshBtn").addEventListener("click", () => {
       document.getElementById("treeCard").classList.remove("open");
       loadTrees(true);
     });
 
-    // Bottom card logic
     const treeCard = document.getElementById("treeCard");
     function openTreeCard(tree, index) {
       if (selectedMarkerEl) selectedMarkerEl.classList.remove("selected");
@@ -241,7 +247,6 @@
       treeCard.classList.add("open");
     }
 
-    // Automatically convert standard Google Drive share links into direct image URLs
     function convertDriveLink(url) {
       const match = url.match(/\/d\/([a-zA-Z0-9_-]+)/);
       if (url.includes("drive.google.com") && match) {
@@ -260,7 +265,6 @@
       if (selectedMarkerEl) selectedMarkerEl.classList.remove("selected");
     });
 
-    // Search filter
     function applySearchFilter() {
       const q = document.getElementById("searchInput").value.toLowerCase().trim();
       allMarkers.forEach(marker => {
@@ -276,7 +280,6 @@
 
     document.getElementById("searchInput").addEventListener("input", applySearchFilter);
 
-    // Live GPS Tracking on iPhone
     const gpsBtn = document.getElementById("gpsBtn");
     let userDot = null;
     let userAccuracy = null;
